@@ -690,33 +690,51 @@ type usagePromptDetails struct {
 	CacheWriteTokens int `json:"cache_write_tokens"`
 }
 
+type usageCompletionDetails struct {
+	ReasoningTokens int `json:"reasoning_tokens"`
+}
+
 // usageChunk is one usage report on a stream chunk (or, for Moonshot-style
 // servers, on a choice). prompt_cache_hit_tokens is the legacy DeepSeek form
 // of cached_tokens; the top-level cached_tokens field is Kimi's form — it
 // counts as cache reads, not normal input (upstream #8075).
 type usageChunk struct {
-	PromptTokens         int                 `json:"prompt_tokens"`
-	CompletionTokens     int                 `json:"completion_tokens"`
-	PromptCacheHitTokens int                 `json:"prompt_cache_hit_tokens"`
-	CachedTokens         int                 `json:"cached_tokens"`
-	PromptTokensDetails  *usagePromptDetails `json:"prompt_tokens_details"`
+	PromptTokens            int                     `json:"prompt_tokens"`
+	CompletionTokens        int                     `json:"completion_tokens"`
+	PromptCacheHitTokens    int                     `json:"prompt_cache_hit_tokens"`
+	CachedTokens            int                     `json:"cached_tokens"`
+	PromptTokensDetails     *usagePromptDetails     `json:"prompt_tokens_details"`
+	CompletionTokensDetails *usageCompletionDetails `json:"completion_tokens_details"`
 }
 
-// mapUsageChunk computes the portable totals for one request (upstream
-// parseChunkUsage): input = prompt − cache-read − cache-write, floored at
-// zero; output = completion (already includes reasoning tokens).
+// mapUsageChunk preserves raw prompt, cache, visible-output, and reasoning
+// counts. Derived input and visible output are floored at zero.
 func mapUsageChunk(u *usageChunk) llm.UsageEvent {
 	cached := u.PromptCacheHitTokens + u.CachedTokens
-	var cacheWrite int
+	var cacheWrite, thinking int
 	if u.PromptTokensDetails != nil {
 		cached += u.PromptTokensDetails.CachedTokens
 		cacheWrite = u.PromptTokensDetails.CacheWriteTokens
+	}
+	if u.CompletionTokensDetails != nil {
+		thinking = u.CompletionTokensDetails.ReasoningTokens
 	}
 	input := u.PromptTokens - cached - cacheWrite
 	if input < 0 {
 		input = 0
 	}
-	return llm.UsageEvent{InputTokens: input, OutputTokens: u.CompletionTokens}
+	output := u.CompletionTokens - thinking
+	if output < 0 {
+		output = 0
+	}
+	return llm.UsageEvent{
+		InputTokens:      input,
+		CacheReadTokens:  cached,
+		CacheWriteTokens: cacheWrite,
+		OutputTokens:     output,
+		ThinkingTokens:   thinking,
+		PromptTokens:     u.PromptTokens,
+	}
 }
 
 type streamChunk struct {

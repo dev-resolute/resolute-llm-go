@@ -13,6 +13,64 @@ import (
 	"github.com/dev-resolute/resolute-llm-go"
 )
 
+func TestUsageEventPreservesTokenDimensions(t *testing.T) {
+	tests := []struct {
+		name  string
+		usage string
+		want  llm.UsageEvent
+	}{
+		{
+			name:  "all provider dimensions",
+			usage: `{"prompt_tokens":100,"completion_tokens":50,"prompt_tokens_details":{"cached_tokens":20,"cache_write_tokens":10},"completion_tokens_details":{"reasoning_tokens":20}}`,
+			want: llm.UsageEvent{
+				InputTokens: 70, CacheReadTokens: 20, CacheWriteTokens: 10,
+				OutputTokens: 30, ThinkingTokens: 20, PromptTokens: 100,
+			},
+		},
+		{
+			name:  "absent optional dimensions remain zero",
+			usage: `{"prompt_tokens":40,"completion_tokens":7}`,
+			want:  llm.UsageEvent{InputTokens: 40, OutputTokens: 7, PromptTokens: 40},
+		},
+		{
+			name:  "derived totals do not go negative",
+			usage: `{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":20},"completion_tokens_details":{"reasoning_tokens":8}}`,
+			want: llm.UsageEvent{
+				CacheReadTokens: 20, ThinkingTokens: 8, PromptTokens: 10,
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ts := sseServer(t, []string{
+				`{"choices":[{"delta":{},"finish_reason":"stop"}],"usage":` + tt.usage + `}`,
+			})
+			p, err := New(Config{Name: "openai-compat", BaseURL: ts.URL})
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+
+			events, result := streamAndCollect(t, p)
+			if result.Err != nil {
+				t.Fatalf("result.Err = %v, want nil", result.Err)
+			}
+			var got []llm.UsageEvent
+			for _, ev := range events {
+				if usage, ok := ev.(llm.UsageEvent); ok {
+					got = append(got, usage)
+				}
+			}
+			if len(got) != 1 {
+				t.Fatalf("UsageEvents = %d, want exactly 1", len(got))
+			}
+			if got[0] != tt.want {
+				t.Errorf("UsageEvent = %+v, want %+v", got[0], tt.want)
+			}
+		})
+	}
+}
+
 func TestProviderStreamText(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")

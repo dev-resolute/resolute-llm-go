@@ -7,8 +7,8 @@ import (
 	"google.golang.org/genai"
 )
 
-// The portable totals for one request: input = prompt − cached content;
-// output = candidates + thoughts (upstream google-generative-ai.ts formula).
+// The portable totals preserve raw provider dimensions: input excludes cached
+// content, visible output excludes thoughts, and PromptTokens is pre-subtraction.
 func TestUsageEventFromMetadata(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -17,13 +17,13 @@ func TestUsageEventFromMetadata(t *testing.T) {
 	}{
 		{"plain", &genai.GenerateContentResponseUsageMetadata{
 			PromptTokenCount: 100, CandidatesTokenCount: 40,
-		}, llm.UsageEvent{InputTokens: 100, OutputTokens: 40}},
+		}, llm.UsageEvent{InputTokens: 100, OutputTokens: 40, PromptTokens: 100}},
 		{"cached subtracted", &genai.GenerateContentResponseUsageMetadata{
 			PromptTokenCount: 100, CachedContentTokenCount: 30, CandidatesTokenCount: 40,
-		}, llm.UsageEvent{InputTokens: 70, OutputTokens: 40}},
-		{"thoughts counted in output", &genai.GenerateContentResponseUsageMetadata{
+		}, llm.UsageEvent{InputTokens: 70, CacheReadTokens: 30, OutputTokens: 40, PromptTokens: 100}},
+		{"thoughts preserved separately from visible output", &genai.GenerateContentResponseUsageMetadata{
 			PromptTokenCount: 100, CandidatesTokenCount: 40, ThoughtsTokenCount: 60,
-		}, llm.UsageEvent{InputTokens: 100, OutputTokens: 100}},
+		}, llm.UsageEvent{InputTokens: 100, OutputTokens: 40, ThinkingTokens: 60, PromptTokens: 100}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := usageEventFromMetadata(tt.meta); got != tt.want {
