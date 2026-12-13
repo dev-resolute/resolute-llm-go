@@ -134,10 +134,16 @@ type LLMRetryEvent struct {
 
 func (LLMRetryEvent) isLLMEvent() {}
 
-// UsageEvent carries token-usage metadata from the provider.
+// UsageEvent carries lossless token-usage metadata from the provider.
+// PromptTokens is total prompt occupancy before cache subtraction. InputTokens
+// excludes cache reads and writes; OutputTokens excludes ThinkingTokens.
 type UsageEvent struct {
-	InputTokens  int
-	OutputTokens int
+	InputTokens      int
+	CacheReadTokens  int
+	CacheWriteTokens int
+	OutputTokens     int
+	ThinkingTokens   int
+	PromptTokens     int
 }
 
 func (UsageEvent) isLLMEvent() {}
