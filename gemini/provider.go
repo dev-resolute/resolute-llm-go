@@ -505,13 +505,19 @@ func classifyGeminiStop(reason genai.FinishReason, sawToolCalls bool) (llm.StopR
 	}
 }
 
-// usageEventFromMetadata computes the portable usage totals for one request
-// (upstream google-generative-ai.ts): input = prompt − cached content;
-// output = candidates + thoughts.
+// usageEventFromMetadata preserves Gemini's raw prompt, cache-read, visible
+// output, and thinking counts. Gemini does not report cache-write tokens.
 func usageEventFromMetadata(m *genai.GenerateContentResponseUsageMetadata) llm.UsageEvent {
+	input := int(m.PromptTokenCount - m.CachedContentTokenCount)
+	if input < 0 {
+		input = 0
+	}
 	return llm.UsageEvent{
-		InputTokens:  int(m.PromptTokenCount - m.CachedContentTokenCount),
-		OutputTokens: int(m.CandidatesTokenCount + m.ThoughtsTokenCount),
+		InputTokens:     input,
+		CacheReadTokens: int(m.CachedContentTokenCount),
+		OutputTokens:    int(m.CandidatesTokenCount),
+		ThinkingTokens:  int(m.ThoughtsTokenCount),
+		PromptTokens:    int(m.PromptTokenCount),
 	}
 }
 

@@ -18,24 +18,24 @@ func TestMapUsageChunk(t *testing.T) {
 		u    *usageChunk
 		want llm.UsageEvent
 	}{
-		{"plain", &usageChunk{PromptTokens: 100, CompletionTokens: 42}, llm.UsageEvent{InputTokens: 100, OutputTokens: 42}},
+		{"plain", &usageChunk{PromptTokens: 100, CompletionTokens: 42}, llm.UsageEvent{InputTokens: 100, OutputTokens: 42, PromptTokens: 100}},
 		{"cached subtracted", &usageChunk{
 			PromptTokens: 100, CompletionTokens: 42,
 			PromptTokensDetails: &usagePromptDetails{CachedTokens: 30},
-		}, llm.UsageEvent{InputTokens: 70, OutputTokens: 42}},
+		}, llm.UsageEvent{InputTokens: 70, CacheReadTokens: 30, OutputTokens: 42, PromptTokens: 100}},
 		{"cache write subtracted", &usageChunk{
 			PromptTokens: 100, CompletionTokens: 42,
 			PromptTokensDetails: &usagePromptDetails{CachedTokens: 10, CacheWriteTokens: 20},
-		}, llm.UsageEvent{InputTokens: 70, OutputTokens: 42}},
+		}, llm.UsageEvent{InputTokens: 70, CacheReadTokens: 10, CacheWriteTokens: 20, OutputTokens: 42, PromptTokens: 100}},
 		{"legacy hit field", &usageChunk{PromptTokens: 100, CompletionTokens: 42, PromptCacheHitTokens: 25},
-			llm.UsageEvent{InputTokens: 75, OutputTokens: 42}},
+			llm.UsageEvent{InputTokens: 75, CacheReadTokens: 25, OutputTokens: 42, PromptTokens: 100}},
 		{"kimi top-level cached_tokens counts as cache reads (#8075)", &usageChunk{
 			PromptTokens: 100, CompletionTokens: 42, CachedTokens: 30,
-		}, llm.UsageEvent{InputTokens: 70, OutputTokens: 42}},
+		}, llm.UsageEvent{InputTokens: 70, CacheReadTokens: 30, OutputTokens: 42, PromptTokens: 100}},
 		{"floor at zero", &usageChunk{
 			PromptTokens: 10, CompletionTokens: 42,
 			PromptTokensDetails: &usagePromptDetails{CachedTokens: 50},
-		}, llm.UsageEvent{InputTokens: 0, OutputTokens: 42}},
+		}, llm.UsageEvent{CacheReadTokens: 50, OutputTokens: 42, PromptTokens: 10}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := mapUsageChunk(tt.u); got != tt.want {
@@ -156,7 +156,7 @@ func TestProviderUsageEventFromFinalChunk(t *testing.T) {
 	if len(usageEvents) != 1 {
 		t.Fatalf("UsageEvents = %d, want exactly 1", len(usageEvents))
 	}
-	want := llm.UsageEvent{InputTokens: 100, OutputTokens: 42}
+	want := llm.UsageEvent{InputTokens: 100, CacheReadTokens: 10, OutputTokens: 42, PromptTokens: 110}
 	if usageEvents[0] != want {
 		t.Errorf("UsageEvent = %+v, want %+v", usageEvents[0], want)
 	}
@@ -192,7 +192,7 @@ func TestProviderUsageEventChoiceFallback(t *testing.T) {
 	if len(usageEvents) != 1 {
 		t.Fatalf("UsageEvents = %d, want exactly 1", len(usageEvents))
 	}
-	want := llm.UsageEvent{InputTokens: 50, OutputTokens: 7}
+	want := llm.UsageEvent{InputTokens: 50, OutputTokens: 7, PromptTokens: 50}
 	if usageEvents[0] != want {
 		t.Errorf("UsageEvent = %+v, want %+v", usageEvents[0], want)
 	}
@@ -224,7 +224,7 @@ func TestProviderUsageEventLastReportWins(t *testing.T) {
 	if len(usageEvents) != 1 {
 		t.Fatalf("UsageEvents = %d, want exactly 1", len(usageEvents))
 	}
-	want := llm.UsageEvent{InputTokens: 60, OutputTokens: 4}
+	want := llm.UsageEvent{InputTokens: 60, OutputTokens: 4, PromptTokens: 60}
 	if usageEvents[0] != want {
 		t.Errorf("UsageEvent = %+v, want %+v (last report)", usageEvents[0], want)
 	}
