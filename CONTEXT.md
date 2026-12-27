@@ -93,6 +93,9 @@ _Avoid_: ReasoningMode, ThinkingMechanism
 
 **TransientError**: The wrapper a provider's retry-ladder op returns for retryable stream-open failures. `RetryAfter` carries the server's requested wait (0 = no hint → backoff). `Unwrap`s to the classified error, so `errors.Is/As` chains survive the ladder.
 
+**Failure cause**: Why a provider call failed, as a typed value: `llm.CauseOf(err)` returns `CauseKeyRejected` (the provider refused the key or credentials), `CauseModelNotFound` (no such model or endpoint), `CauseUnreachable` (no HTTP response arrived: DNS, connect, TLS, timeout) or `CauseUnknown`. Both providers return a `*llm.ProviderError{Provider, Cause, Status, Body, Err}` for a failed stream open, inside the existing classification: wrapped in `ErrProviderFatal` when retrying cannot help, in `TransientError` when it can. `Body` is a bounded one-line excerpt (`llm.Excerpt`, at most `MaxExcerptBytes`) of the provider's answer with the request's API key removed. A 403 is a rejected key only when it carries the provider's own error format (the OpenAI `error` envelope, Google's `PERMISSION_DENIED`), since a proxy or gateway in front of the provider can answer 403 too. Gemini answers a bad API key with 400 and reason `API_KEY_INVALID`, which maps to `CauseKeyRejected`.
+_Avoid_: error kind, error category.
+
 ### Testing
 
 **MockProvider**: Fluent-builder `LLMProvider` in `mock/` subpackage. Scripts responses keyed by matcher.

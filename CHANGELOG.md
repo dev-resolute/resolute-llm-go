@@ -1,5 +1,37 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- **Failure causes.** `llm.CauseOf(err)` says why a provider call failed:
+  `CauseKeyRejected`, `CauseModelNotFound`, `CauseUnreachable`, or
+  `CauseUnknown`. Both providers now return a `*llm.ProviderError` for a
+  failed stream open, with the cause, the HTTP status and a one-line excerpt
+  of the provider's answer (`llm.Excerpt`, at most 512 bytes, the request's
+  API key removed). It sits inside the existing classification, so
+  `errors.Is(err, llm.ErrProviderFatal)` and `errors.As(err, &transient)`
+  work as before.
+- **Unreachable providers are named.** A failed DNS lookup, refused
+  connection, TLS failure or timeout has `CauseUnreachable`. It is still a
+  `TransientError` and still retried.
+
+### Changed
+
+- **openai-compat: 401, 403 and 404 are fatal.** They are wrapped in
+  `llm.ErrProviderFatal`, so a caller that retries non-fatal errors stops
+  retrying a wrong key or model name. An `x-should-retry: true` response
+  header still makes them transient.
+- **openai-compat errors carry the response body.** `openai-compat: HTTP 401`
+  is now `openai-compat: HTTP 401: <excerpt of the body>`. A 400 whose body
+  reports the maximum context length is therefore recognized by
+  `llm.AsContextOverflow`, which a bodyless error never was.
+- **Gemini errors read as one line.** `Error 400, Message: ..., Status: ...,
+  Details: [map[...]]` is now `gemini: HTTP 400: INVALID_ARGUMENT
+  (API_KEY_INVALID): API key not valid. Please pass a valid API key.` The
+  `genai.APIError` is still reachable with `errors.As`. Code that matched on
+  the old text needs updating.
+
 ## [0.14.0] - 2026-10-14
 
 ### Added

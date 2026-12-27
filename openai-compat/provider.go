@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -148,7 +149,9 @@ func (p *Provider) produce(ctx context.Context, req llm.LLMRequest, emit func(ll
 // expiring credentials refresh across retries), issues the HTTP request, and
 // classifies failures for the retry ladder — transport errors, 408/409/429,
 // and 5xx are transient (upstream isRetryableProviderError, with the
-// x-should-retry header veto/override), everything else fatal.
+// x-should-retry header veto/override); 401/403/404 are ErrProviderFatal;
+// other statuses pass through unretried. Every failure is a
+// *llm.ProviderError carrying its cause, status and a body excerpt.
 func (p *Provider) open(ctx context.Context, req llm.LLMRequest, body []byte, headers map[string]string, setResponseMeta func(status int, respHeaders map[string]string)) (*http.Response, error) {
 	apiKey := p.config.APIKey
 	if p.config.GetAPIKey != nil {
@@ -189,7 +192,7 @@ func (p *Provider) open(ctx context.Context, req llm.LLMRequest, body []byte, he
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		// No status at all: a transport failure, always transient.
-		return nil, &llm.TransientError{Err: fmt.Errorf("openai-compat: request failed: %w", err)}
+		return nil, &llm.TransientError{Err: &llm.ProviderError{Provider: "openai-compat", Cause: llm.CauseUnreachable, Err: err}}
 	}
 
 	if setResponseMeta != nil {
@@ -207,11 +210,23 @@ func (p *Provider) open(ctx context.Context, req llm.LLMRequest, body []byte, he
 	}
 	defer resp.Body.Close()
 
-	httpErr := fmt.Errorf("openai-compat: HTTP %d", resp.StatusCode)
-	switch resp.Header.Get("x-should-retry") {
-	case "true":
+	// A body that cannot be read leaves the excerpt short; the status still classifies.
+	answer, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+	httpErr := &llm.ProviderError{
+		Provider: "openai-compat",
+		Cause:    failureCause(resp.StatusCode, answer),
+		Status:   resp.StatusCode,
+		Body:     llm.Excerpt(string(answer), apiKey),
+	}
+	shouldRetry := resp.Header.Get("x-should-retry")
+	if shouldRetry == "true" {
 		return nil, &llm.TransientError{Err: httpErr, RetryAfter: parseRetryAfter(resp.Header)}
-	case "false":
+	}
+	switch resp.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+		return nil, fmt.Errorf("%w: %w", llm.ErrProviderFatal, httpErr)
+	}
+	if shouldRetry == "false" {
 		return nil, httpErr
 	}
 	if resp.StatusCode == http.StatusRequestTimeout ||
@@ -221,6 +236,30 @@ func (p *Provider) open(ctx context.Context, req llm.LLMRequest, body []byte, he
 		return nil, &llm.TransientError{Err: httpErr, RetryAfter: parseRetryAfter(resp.Header)}
 	}
 	return nil, httpErr
+}
+
+// maxErrorBodyBytes bounds how much of a refused request's body is read.
+const maxErrorBodyBytes = 64 << 10
+
+// failureCause maps a refused request to why the provider refused it. A 403
+// counts as a rejected key only when the body is the OpenAI error envelope:
+// proxies and gateways in front of the provider answer 403 for their own
+// reasons, in their own format.
+func failureCause(status int, body []byte) llm.FailureCause {
+	switch status {
+	case http.StatusUnauthorized:
+		return llm.CauseKeyRejected
+	case http.StatusForbidden:
+		var envelope struct {
+			Error json.RawMessage `json:"error"`
+		}
+		if json.Unmarshal(body, &envelope) == nil && len(envelope.Error) > 0 {
+			return llm.CauseKeyRejected
+		}
+	case http.StatusNotFound:
+		return llm.CauseModelNotFound
+	}
+	return llm.CauseUnknown
 }
 
 // parseRetryAfter reads the server's requested wait: retry-after-ms
