@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"iter"
+	"net"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
@@ -345,7 +347,7 @@ func (p *Provider) produce(ctx context.Context, req llm.LLMRequest, emit func(ll
 		chunk, err, _ := next()
 		if err != nil {
 			stop()
-			return classifyOpenError(err)
+			return classifyOpenError(describeError(err, apiKey))
 		}
 		firstChunk = chunk
 		return nil
@@ -424,7 +426,7 @@ func (p *Provider) produce(ctx context.Context, req llm.LLMRequest, emit func(ll
 			break
 		}
 		if err != nil {
-			err = classifyStreamError(err)
+			err = classifyStreamError(describeError(err, apiKey))
 			transient := isTransientError(err)
 			if emitErr := emit(llm.LLMErrorEvent{Error: err, Transient: transient}); emitErr != nil {
 				return nil, emitErr
@@ -747,6 +749,61 @@ func isTransientError(err error) bool {
 	}
 	msg := err.Error()
 	return strings.Contains(msg, "429") || strings.Contains(msg, "500") || strings.Contains(msg, "502") || strings.Contains(msg, "503") || strings.Contains(msg, "504") || strings.Contains(msg, "520")
+}
+
+// describeError turns a failed call into a *llm.ProviderError that says why
+// it failed and reads as one line: the SDK's own text prints its details as a
+// Go map. The original error stays in the chain; classification for retry is
+// left to classifyOpenError and classifyStreamError. Errors that are neither
+// an API answer nor a network failure pass through.
+func describeError(err error, apiKey string) error {
+	var apiErr genai.APIError
+	if errors.As(err, &apiErr) && apiErr.Code != 0 {
+		reason := errorReason(apiErr)
+		parts := []string{apiErr.Status}
+		if reason != "" {
+			parts = append(parts, "("+reason+")")
+		}
+		return &llm.ProviderError{
+			Provider: "gemini",
+			Cause:    failureCause(apiErr, reason),
+			Status:   apiErr.Code,
+			Body:     llm.Excerpt(strings.Join(parts, " ")+": "+apiErr.Message, apiKey),
+			Err:      err,
+		}
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return &llm.ProviderError{Provider: "gemini", Cause: llm.CauseUnreachable, Err: err}
+	}
+	return err
+}
+
+// errorReason returns the reason of the first google.rpc.ErrorInfo detail,
+// such as API_KEY_INVALID, or "" when the answer has none.
+func errorReason(apiErr genai.APIError) string {
+	for _, detail := range apiErr.Details {
+		if reason, ok := detail["reason"].(string); ok {
+			return reason
+		}
+	}
+	return ""
+}
+
+// failureCause maps an API answer to why the provider refused the call. The
+// Gemini API answers a bad key with 400 and reason API_KEY_INVALID, not 401.
+// A 403 counts only with Google's PERMISSION_DENIED status: proxies and
+// gateways in front of the provider answer 403 for their own reasons.
+func failureCause(apiErr genai.APIError, reason string) llm.FailureCause {
+	switch {
+	case apiErr.Code == http.StatusUnauthorized,
+		apiErr.Code == http.StatusForbidden && apiErr.Status == "PERMISSION_DENIED",
+		reason == "API_KEY_INVALID":
+		return llm.CauseKeyRejected
+	case apiErr.Code == http.StatusNotFound:
+		return llm.CauseModelNotFound
+	}
+	return llm.CauseUnknown
 }
 
 // classifyOpenError classifies a stream-open failure for the retry ladder
