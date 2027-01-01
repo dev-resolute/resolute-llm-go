@@ -1,6 +1,18 @@
 # Changelog
 
-## [Unreleased]
+## [0.17.0] - 2027-01-01
+
+### Added
+
+- **The thinking control a request carried.** `MessageEndEvent.ThinkingSent`
+  says what the provider was sent, in its own words: a level (`low`), a token
+  budget (`4000 tokens`) or a switch (`on`, `off`); empty when the request
+  carried none. A provider raises or lowers `LLMRequest.Thinking` to what the
+  model accepts, so this can differ from what was asked: on `gemini-4-*`,
+  `ThinkingOff` is sent as `low` and `ThinkingMax` as `high`.
+  `llm.WithThinkingSent` is what a provider wraps its emit with to report it.
+
+## [0.16.0] - 2026-12-27
 
 ### Added
 
