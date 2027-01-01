@@ -122,6 +122,7 @@ func (p *Provider) produce(ctx context.Context, req llm.LLMRequest, emit func(ll
 		}
 		return nil, fatalErr
 	}
+	emit = llm.WithThinkingSent(emit, p.thinkingSent(req))
 
 	// The retried boundary is the stream open: classification failures inside
 	// open emit nothing, the ladder emits LLMRetryEvent per attempt, and only
@@ -349,6 +350,30 @@ func (p *Provider) applyThinking(body map[string]any, req llm.LLMRequest) {
 			body["reasoning_effort"] = e
 		}
 	}
+}
+
+// thinkingSent names the thinking control applyThinking puts in a request:
+// its reasoning effort, else whether thinking is switched on.
+func (p *Provider) thinkingSent(req llm.LLMRequest) string {
+	body := map[string]any{}
+	p.applyThinking(body, req)
+	if effort, ok := body["reasoning_effort"].(string); ok {
+		return effort
+	}
+	on, isSwitch := body["enable_thinking"].(bool)
+	if kwargs, ok := body["chat_template_kwargs"].(map[string]any); ok {
+		on, isSwitch = kwargs["enable_thinking"].(bool)
+	}
+	if thinking, ok := body["thinking"].(map[string]any); ok {
+		on, isSwitch = thinking["type"] == "enabled", true
+	}
+	switch {
+	case !isSwitch:
+		return ""
+	case on:
+		return "on"
+	}
+	return "off"
 }
 
 // acceptsReasoningEffort reports whether reasoning_effort may be sent for this

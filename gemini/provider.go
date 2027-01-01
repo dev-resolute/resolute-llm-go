@@ -257,6 +257,20 @@ func thinkingConfigFor(req llm.LLMRequest) *genai.ThinkingConfig {
 	}
 }
 
+// thinkingSent names the thinking control of a request: its level, or its
+// budget in tokens.
+func thinkingSent(config *genai.ThinkingConfig) string {
+	switch {
+	case config == nil:
+		return ""
+	case config.ThinkingLevel != "":
+		return strings.ToLower(string(config.ThinkingLevel))
+	case config.ThinkingBudget != nil:
+		return fmt.Sprintf("%d tokens", *config.ThinkingBudget)
+	}
+	return ""
+}
+
 // Stream implements llm.LLMProvider.
 func (p *Provider) Stream(ctx context.Context, req llm.LLMRequest) llm.EventStream {
 	return llm.Run(ctx, req, p.produce)
@@ -308,6 +322,7 @@ func (p *Provider) produce(ctx context.Context, req llm.LLMRequest, emit func(ll
 		}
 		return nil, err
 	}
+	emit = llm.WithThinkingSent(emit, thinkingSent(config.ThinkingConfig))
 
 	var resultMessages []llm.Message
 	var pendingToolCalls []llm.ToolCallContent

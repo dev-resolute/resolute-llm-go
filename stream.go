@@ -110,9 +110,28 @@ const (
 // LLMErrorEvent instead.
 type MessageEndEvent struct {
 	StopReason StopReason
+	// ThinkingSent is the thinking control the request carried, in the
+	// provider's own words and for showing to people: a level ("low"), a
+	// token budget ("4000 tokens"), or a switch ("on", "off"). It can differ
+	// from LLMRequest.Thinking, which a provider lowers or raises to what
+	// the model accepts. Empty when the request carried none.
+	ThinkingSent string
 }
 
 func (MessageEndEvent) isLLMEvent() {}
+
+// WithThinkingSent returns an emit that stamps sent onto the MessageEndEvent
+// passing through it. Providers wrap their emit with it once the request is
+// built, so the code that ends a message need not know the request.
+func WithThinkingSent(emit func(LLMEvent) error, sent string) func(LLMEvent) error {
+	return func(ev LLMEvent) error {
+		if end, ok := ev.(MessageEndEvent); ok {
+			end.ThinkingSent = sent
+			return emit(end)
+		}
+		return emit(ev)
+	}
+}
 
 // LLMErrorEvent signals an error from the provider.
 type LLMErrorEvent struct {
